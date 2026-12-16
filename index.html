@@ -68,6 +68,15 @@ function areaMask(p,soft){const key=soft.toFixed(1);if(p.mask&&p.maskKey===key)r
    const ex=b.x-a.x,ey=b.y-a.y,t=Math.max(0,Math.min(1,((x-a.x)*ex+(y-a.y)*ey)/(ex*ex+ey*ey||1)));d=Math.min(d,Math.hypot(x-a.x-ex*t,y-a.y-ey*t))}
   m.push(inside?1:1-smooth(0,soft,d))}
  p.maskKey=key;return p.mask=m}
+// from the bottom-of-head line, find the top of the head and select only that
+function autoArea(p){const n=neckInfo(p),w=p.img.width,h=p.img.height,d=p.img.getContext('2d').getImageData(0,0,w,h).data;
+ let H=0,gap=0;for(let r=1;r<h&&gap<n.half*.3;r++){const x=Math.round(n.mx+n.nx*r),y=Math.round(n.my+n.ny*r);if(x<0||y<0||x>=w||y>=h)break;if(d[(y*w+x)*4+3]>40){H=r;gap=0}else gap++}
+ if(H<n.half*.8||H>n.half*9)H=n.half*2.8;
+ // measure how wide the head really is, so a short line still selects all of it
+ let widest=n.half;for(let f=.25;f<=.75;f+=.1)for(const side of[-1,1]){let r=0;while(r<H*.6){const x=Math.round(n.mx+n.nx*H*f+n.ux*side*r),y=Math.round(n.my+n.ny*H*f+n.uy*side*r);if(x<0||y<0||x>=w||y>=h||d[(y*w+x)*4+3]<=40)break;r++}widest=Math.max(widest,r)}
+ const rw=widest*1.12*p.wide/2.2,pow=v=>Math.sign(v)*Math.abs(v)**.6,out=[];
+ for(let i=0;i<48;i++){const t=i/48*2*Math.PI,a=rw*pow(Math.cos(t)),b=H/2+H*.55*pow(Math.sin(t));out.push({x:n.mx+n.ux*a+n.nx*b,y:n.my+n.uy*a+n.ny*b})}
+ p.mask=null;p.auto=true;return out}
 function bend(p,angle){const w=p.img.width,h=p.img.height,pad=p.pad=Math.round(h*.1),W2=w+pad*2,H2=h+pad*2;
  if(gc.width!==W2||gc.height!==H2){gc.width=W2;gc.height=H2}
  if(!p.tex){p.tex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,p.tex);gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,p.img);
@@ -89,8 +98,8 @@ function addScene(){
  box.querySelector('.cam').onchange=e=>s.cam=e.target.value;
  box.querySelector('.del').onclick=()=>{scenes.splice(scenes.indexOf(s),1);box.remove();draw(0)};
  ['Left','Right'].forEach((name,k)=>{const d=document.createElement('div');
-  d.innerHTML=`<b>${name} person</b><input type="file" accept="image/*"><canvas></canvas><small>1. Drag a line across the neck. 2. Then draw around the part that should move (the head and hair).</small>
-  <label>Head width<input type="range" min="1" max="5" step=".1" value="2.2"></label><label>Neck stretch<input type="range" min=".2" max="2" step=".05" value=".8"></label><label>Size<input type="range" min=".4" max="1.6" step=".02" value="1"></label><label>Left/right<input type="range" min="-300" max="300" value="0"></label><button>Remove background</button> <button class="re">Redraw selection</button>`;
+  d.innerHTML=`<b>${name} person</b><input type="file" accept="image/*"><canvas></canvas><small>Drag along the bottom of the head (under the chin). Only what is inside the yellow shape moves. To correct it, draw your own loop.</small>
+  <label>Head width<input type="range" min="1" max="5" step=".1" value="2.2"></label><label>Neck stretch<input type="range" min=".1" max="1.5" step=".05" value=".35"></label><label>Size<input type="range" min=".4" max="1.6" step=".02" value="1"></label><label>Left/right<input type="range" min="-300" max="300" value="0"></label><button>Remove background</button> <button class="re">Redraw selection</button>`;
   box.querySelector('.pics').append(d);
   const [file,wide,soft,size,move]=d.querySelectorAll('input'),el=d.querySelector('canvas');let p;
   el.style.touchAction='none';el.live=()=>p&&marks(p,el,performance.now()/1000,k);
@@ -99,11 +108,11 @@ function addScene(){
    p=s.p[k]={img,line:null,wide:+wide.value,soft:+soft.value,size:+size.value,move:+move.value};redo();
    if(!hasAlpha(img))say('This picture has a background. Press "Remove background".')};
   const at=e=>{const r=el.getBoundingClientRect();return {x:(e.clientX-r.left)*el.width/r.width-p.pad,y:(e.clientY-r.top)*el.height/r.height-p.pad}};
-  el.onpointerdown=e=>{if(!p)return;el.setPointerCapture(e.pointerId);const a=at(e);p.drag=p.line?'area':'line';if(p.line){p.area=[a];p.mask=null}else p.line=[a,a]};
+  el.onpointerdown=e=>{if(!p)return;el.setPointerCapture(e.pointerId);const a=at(e);p.drag=p.line?'area':'line';if(p.line){p.area=[a];p.mask=null;p.auto=false}else p.line=[a,a]};
   el.onpointermove=e=>{if(!p||!p.drag)return;const a=at(e);if(p.drag==='line')p.line[1]=a;else{const l=p.area[p.area.length-1];if(Math.hypot(a.x-l.x,a.y-l.y)>p.img.width/80){p.area.push(a);p.mask=null}}};
-  el.onpointerup=el.onpointercancel=()=>{if(!p||!p.drag)return;if(p.drag==='line'){if(Math.hypot(p.line[1].x-p.line[0].x,p.line[1].y-p.line[0].y)<8)p.line=null}else if(p.area.length<5)p.area=null;p.drag=false;p.mask=null;redo()};
+  el.onpointerup=el.onpointercancel=()=>{if(!p||!p.drag)return;if(p.drag==='line'){if(Math.hypot(p.line[1].x-p.line[0].x,p.line[1].y-p.line[0].y)<8)p.line=null;else p.area=autoArea(p)}else if(p.area.length<5)p.area=autoArea(p);p.drag=false;p.mask=null;redo()};
   d.querySelector('.re').onclick=()=>{if(p){p.line=p.area=p.mask=null;redo()}};
-  [wide,soft,size,move].forEach((i,n)=>i.oninput=()=>{if(p){p[['wide','soft','size','move'][n]]=+i.value;redo()}});
+  [wide,soft,size,move].forEach((i,n)=>i.oninput=()=>{if(p){p[['wide','soft','size','move'][n]]=+i.value;if(n===0&&p.auto)p.area=autoArea(p);redo()}});
   d.querySelector('button').onclick=async()=>{if(p){await cut(p.img);p.tex=null;redo()}};
  });
  scenes.push(s);$('scenes').append(box)}
