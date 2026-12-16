@@ -82,6 +82,15 @@ function autoArea(p){const n=neckInfo(p),w=p.img.width,h=p.img.height,d=p.img.ge
  const rw=widest*1.12*p.wide/2.2,pow=v=>Math.sign(v)*Math.abs(v)**.6,out=[];
  for(let i=0;i<48;i++){const t=i/48*2*Math.PI,a=rw*pow(Math.cos(t)),b=H/2+H*.55*pow(Math.sin(t));out.push({x:n.mx+n.ux*a+n.nx*b,y:n.my+n.uy*a+n.ny*b})}
  p.mask=null;p.auto=true;return out}
+// a freehand stroke: a closed loop is the head itself; an open curve is the bottom of the head
+function pencil(p,S){const first=S[0],last=S[S.length-1],D=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);let len=0;for(let i=1;i<S.length;i++)len+=D(S[i],S[i-1]);
+ if(S.length<5||len<p.img.width/25)return false;const closed=D(first,last)<len*.25;
+ if(closed){const ys=S.map(a=>a.y),low=Math.max(...ys),H=low-Math.min(...ys),xs=S.filter(a=>a.y>low-H*.25).map(a=>a.x),y=low-H*.08;p.line=[{x:Math.min(...xs),y},{x:Math.max(...xs),y}];p.area=S}
+ else{p.line=[first,last];let n=neckInfo(p);const up=a=>(a.x-n.mx)*n.nx+(a.y-n.my)*n.ny,sag=Math.min(0,...S.map(up))*.7,auto=autoArea(p);
+  const along=a=>(a.x-n.mx)*n.ux+(a.y-n.my)*n.uy,cy=Math.max(...auto.map(up))/2,ang=a=>(Math.atan2(along(a),cy-up(a))+2*Math.PI)%(2*Math.PI);
+  p.area=(along(first)<along(last)?S:S.slice().reverse()).concat(auto.filter(a=>up(a)>n.half*.5).sort((a,b)=>ang(a)-ang(b)));
+  p.line=p.line.map(a=>({x:a.x+n.nx*sag,y:a.y+n.ny*sag}))}
+ p.mask=null;p.auto=p.detected=false;return true}
 function bend(p,angle){const w=p.img.width,h=p.img.height,pad=p.pad=Math.round(h*.1),W2=w+pad*2,H2=h+pad*2;
  if(gc.width!==W2||gc.height!==H2){gc.width=W2;gc.height=H2}
  if(!p.tex){p.tex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,p.tex);gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,p.img);
@@ -107,7 +116,7 @@ function detect(p){const w=p.img.width,h=p.img.height,d=p.img.getContext('2d').g
   else if(neck&&min<max*.8&&W1>min*1.35&&neck.y-top>h*.05){p.line=[{x:neck.l,y:neck.y},{x:neck.r,y:neck.y}];p.area=autoArea(p);p.detected=true;return true}}
  return false}
 function marks(p,el,t,k){const b=bend(p,p.drag?0:swing(t,k));if(el.width!==b.width||el.height!==b.height){el.width=b.width;el.height=b.height}
- const g=el.getContext('2d');g.clearRect(0,0,el.width,el.height);g.drawImage(b,0,0);if(!p.line)return;
+ const g=el.getContext('2d');g.clearRect(0,0,el.width,el.height);g.drawImage(b,0,0);if(p.stroke){g.strokeStyle='#0f8';g.lineWidth=b.width/150;g.lineCap=g.lineJoin='round';g.beginPath();p.stroke.forEach(a=>g.lineTo(a.x+p.pad,a.y+p.pad));g.stroke()}if(!p.line||p.drag)return;
  if(p.area){g.strokeStyle='#fc0';g.lineWidth=b.width/200;g.beginPath();p.area.forEach(a=>g.lineTo(a.x+p.pad,a.y+p.pad));if(!p.drag)g.closePath();g.stroke()}
  g.strokeStyle='#0f8';g.lineWidth=b.width/120;g.beginPath();g.moveTo(p.line[0].x+p.pad,p.line[0].y+p.pad);g.lineTo(p.line[1].x+p.pad,p.line[1].y+p.pad);g.stroke()}
 function addScene(){
@@ -116,25 +125,25 @@ function addScene(){
  box.querySelector('.cam').onchange=e=>s.cam=e.target.value;
  box.querySelector('.del').onclick=()=>{const n=scenes.indexOf(s);scenes.splice(n,1);box.remove();draw(0);steps.push({undo:()=>{scenes.splice(n,0,s);$('scenes').insertBefore(box,$('scenes').children[n]||null);draw(0)}})};
  ['Left','Right'].forEach((name,k)=>{const d=document.createElement('div');
-  d.innerHTML=`<b>${name} person</b><input type="file" accept="image/*"><canvas></canvas><small>Drag along the bottom of the head (under the chin). Only what is inside the yellow shape moves. To correct it, draw your own loop.</small>
+  d.innerHTML=`<b>${name} person</b><input type="file" accept="image/*"><canvas></canvas><small>Pencil: draw freehand around the head, or just along the bottom of it. Only what is inside the yellow shape moves. Draw again to replace it.</small>
   <label>Head width<input type="range" min="1" max="5" step=".1" value="2.2"></label><label>Neck stretch<input type="range" min=".1" max="1.5" step=".05" value=".35"></label><label>Size<input type="range" min=".4" max="1.6" step=".02" value="1"></label><label>Left/right<input type="range" min="-300" max="300" value="0"></label><button>Remove background</button> <button class="det">Auto detect head</button> <button class="re">Redraw selection</button> <button class="un">Undo</button>`;
   box.querySelector('.pics').append(d);
   const [file,wide,soft,size,move]=d.querySelectorAll('input'),el=d.querySelector('canvas');let p;
   // returns a function that puts this person back exactly as it is now
-  const snap=()=>{const o=p&&{...p,line:p.line&&p.line.map(a=>({...a})),area:p.area&&p.area.slice(),mask:null,drag:false,tex:null,buf:null};
+  const snap=()=>{const o=p&&{...p,stroke:null,line:p.line&&p.line.map(a=>({...a})),area:p.area&&p.area.slice(),mask:null,drag:false,tex:null,buf:null};
    return ()=>{if(p&&p.tex)gl.deleteTexture(p.tex);p=s.p[k]=o;if(o){wide.value=o.wide;soft.value=o.soft;size.value=o.size;move.value=o.move;redo()}else{el.width=el.width;file.value='';draw(pos)}}};
   const save=()=>steps.push({d,undo:snap()});
-  d.querySelector('.det').onclick=()=>{if(!p)return;save();if(detect(p))redo();else say('Could not find the neck. Drag under the chin to show it.')};
+  d.querySelector('.det').onclick=()=>{if(!p)return;save();if(detect(p))redo();else say('Could not find the neck. Draw around the head with the pencil.')};
   d.querySelector('.un').onclick=()=>undo(d);
   el.style.touchAction='none';el.live=()=>p&&marks(p,el,performance.now()/1000,k);
   const redo=()=>{if(!p)return;draw($('idur').value*1+scenes.indexOf(s)*$('sdur').value+.1)};
   file.onchange=async()=>{if(!file.files[0])return;const img=fit(await load(file.files[0]));save();
-   p=s.p[k]={img,line:null,wide:+wide.value,soft:+soft.value,size:+size.value,move:+move.value};const found=detect(p);redo();if(found)say('Head found. Drag to correct it if needed.');else
+   p=s.p[k]={img,line:null,wide:+wide.value,soft:+soft.value,size:+size.value,move:+move.value};const found=detect(p);redo();if(found)say('Head found. Draw with the pencil to correct it.');else
    if(!hasAlpha(img))say('This picture has a background. Press "Remove background".')};
   const at=e=>{const r=el.getBoundingClientRect();return {x:(e.clientX-r.left)*el.width/r.width-p.pad,y:(e.clientY-r.top)*el.height/r.height-p.pad}};
-  el.onpointerdown=e=>{if(!p)return;save();el.setPointerCapture(e.pointerId);const a=at(e);p.drag=p.line&&!p.detected?'area':'line';p.detected=false;if(p.line){p.area=[a];p.mask=null;p.auto=false}else p.line=[a,a]};
-  el.onpointermove=e=>{if(!p||!p.drag)return;const a=at(e);if(p.drag==='line')p.line[1]=a;else{const l=p.area[p.area.length-1];if(Math.hypot(a.x-l.x,a.y-l.y)>p.img.width/80){p.area.push(a);p.mask=null}}};
-  el.onpointerup=el.onpointercancel=()=>{if(!p||!p.drag)return;if(p.drag==='line'){p.area=null;if(Math.hypot(p.line[1].x-p.line[0].x,p.line[1].y-p.line[0].y)<8)p.line=null;else p.area=autoArea(p)}else if(p.area.length<5)p.area=autoArea(p);p.drag=false;p.mask=null;redo()};
+  el.onpointerdown=e=>{if(!p)return;el.setPointerCapture(e.pointerId);p.drag=true;p.stroke=[at(e)]};
+  el.onpointermove=e=>{if(!p||!p.drag)return;const a=at(e),l=p.stroke[p.stroke.length-1];if(Math.hypot(a.x-l.x,a.y-l.y)>p.img.width/150)p.stroke.push(a)};
+  el.onpointerup=el.onpointercancel=()=>{if(!p||!p.drag)return;const S=p.stroke,undoIt=snap();p.drag=false;p.stroke=null;if(pencil(p,S)){steps.push({d,undo:undoIt});redo()}};
   d.querySelector('.re').onclick=()=>{if(p){save();p.line=p.area=p.mask=null;redo()}};
   [wide,soft,size,move].forEach((i,n)=>i.onchange=()=>i.busy=false);
   [wide,soft,size,move].forEach((i,n)=>i.oninput=()=>{if(p){if(!i.busy){save();i.busy=true}p[['wide','soft','size','move'][n]]=+i.value;if(n===0&&p.auto)p.area=autoArea(p);redo()}});
@@ -146,10 +155,12 @@ function backdrop(){const type=$('bg').value;
  if(type==='image'&&bgImg)return cover(bgImg,ctx);
  ctx.fillStyle=type==='color'?$('col').value:'#f6f5f4';ctx.fillRect(-W,-W,W*3,W*3);
  const v=ctx.createRadialGradient(W/2,W/2,W*.3,W/2,W/2,W*.8);v.addColorStop(0,'#0000');v.addColorStop(1,'#0007');ctx.fillStyle=v;ctx.fillRect(0,0,W,W)}
-function place(p,k){const s=W*1.02/p.img.height*p.size*$('csize').value,x=W*(k?.69:.36)+p.move-p.img.width*s/2,y=W*1.03-p.img.height*s;
+function place(p,k){const s=W*1.02/p.img.height*p.size*$('csize').value,x=W*(k?.65:.39)+p.move-p.img.width*s/2,y=W*1.03-p.img.height*s+(p.lift||0);
  const n=neckInfo(p),r=n.half*1.8;return {s,x,y,fx:x+(n.mx+n.nx*r)*s,fy:y+(n.my+n.ny*r)*s}}
+function floor(p,q){if(p.footOf!==p.img){const w=p.img.width,d=p.img.getContext('2d').getImageData(0,0,w,p.img.height).data;let i=d.length-1;while(i>3&&d[i]<=40)i-=4;p.foot=(i/4/w|0)+1;p.footOf=p.img}
+ const x=q.x+p.img.width*q.s/2,y=q.y+p.foot*q.s,r=p.img.width*q.s*.42;ctx.save();ctx.translate(x,y);ctx.scale(1,.18);const g=ctx.createRadialGradient(0,0,0,0,0,r);g.addColorStop(0,'#0006');g.addColorStop(1,'#0000');ctx.fillStyle=g;ctx.fillRect(-r,-r,r*2,r*2);ctx.restore()}
 function person(p,k,t,shot){const b=bend(p,swing(t,k,shot)),q=place(p,k);ctx.save();
- if($('shadow').checked){ctx.shadowColor='#0006';ctx.shadowBlur=35;ctx.shadowOffsetX=45;ctx.shadowOffsetY=18}
+ if($('shadow').checked){floor(p,q);ctx.shadowColor='#0006';ctx.shadowBlur=35;ctx.shadowOffsetX=45;ctx.shadowOffsetY=18}
  ctx.drawImage(b,q.x-p.pad*q.s,q.y-p.pad*q.s,b.width*q.s,b.height*q.s);ctx.restore()}
 const ease=x=>x<.5?4*x*x*x:1-(-2*x+2)**3/2;
 function camera(s,u,shot){const Z=(+$('zoom').value-1)/.45,face=k=>{const q=s.p[k]||s.p[1-k];if(!q)return {x:W/2,y:W/2};const f=place(q,s.p[k]?k:1-k);return {x:f.fx,y:f.fy+W*.08}};
@@ -171,7 +182,7 @@ function draw(t){const I=+$('idur').value,D=+$('sdur').value;ctx.setTransform(1,
  const zb=Math.max(1,z),hb=W/2/zb,inside=v=>Math.max(hb,Math.min(W-hb,v));
  ctx.translate(W/2,W/2);ctx.scale(zb,zb);ctx.translate(-inside(qx),-inside(qy+(W/2-py)/z));backdrop();
  ctx.setTransform(1,0,0,1,0,0);ctx.translate(W/2,py);ctx.scale(z,z);ctx.translate(-qx,-qy);
- s.p.forEach((p,k)=>p&&person(p,k,local,shot));ctx.setTransform(1,0,0,1,0,0);
+ [1,0].forEach(k=>s.p[k]&&person(s.p[k],k,local,shot));ctx.setTransform(1,0,0,1,0,0);
  if($('flash').checked&&n&&n===scenes.length-1&&local<.7){ctx.fillStyle=`rgba(210,10,50,${.75*(1-local/.7)})`;ctx.fillRect(0,0,W,W)}}
 let rec=null,audio=null,url=null;
 function stop(){run++;if(rec&&rec.state!=='inactive')rec.stop();rec=null;if(audio){audio.pause();audio=null}}
@@ -198,7 +209,15 @@ const paint=draw;draw=t=>{paint(t);mark(t)};
 $('seek').oninput=()=>{if(rec)return;stop();draw(Math.min($('seek').value/1000*total(),total()-.001))};
 $('csize').oninput=$('endz').oninput=()=>{if(!rec){stop();draw($('endz')===document.activeElement?total()-.01:pos)}};
 $('idur').onchange=$('sdur').onchange=()=>{stop();draw(0)};
-$('play').onclick=()=>start(false);$('save').onclick=()=>start(true);$('stop').onclick=stop;$('add').onclick=()=>{addScene();draw(pos)};
+$('play').onclick=()=>start(false);$('save').onclick=()=>start(true);$('stop').onclick=stop;// drag a person on the big preview to place them
+let grab=null;const pt=e=>{const r=view.getBoundingClientRect(),m=Math.min(r.width,r.height);return {x:(e.clientX-r.left-(r.width-m)/2)*W/m,y:(e.clientY-r.top-(r.height-m)/2)*W/m}};
+view.style.touchAction='none';view.style.cursor='grab';
+view.onpointerdown=e=>{if(rec||pos<+$('idur').value)return;stop();let n=0;while(n<scenes.length-1&&pos>=startOf(n+1))n++;const a=pt(e),s=scenes[n];if(!s)return;
+ const near=s.p.map((p,k)=>p&&{p,d:Math.abs(place(p,k).x+p.img.width*place(p,k).s/2-a.x)}).filter(Boolean).sort((u,v)=>u.d-v.d)[0];if(!near)return;
+ const p=near.p,move=p.move,lift=p.lift||0;grab={p,a,move,lift};view.setPointerCapture(e.pointerId);steps.push({undo:()=>{p.move=move;p.lift=lift;draw(pos)}})};
+view.onpointermove=e=>{if(!grab)return;const a=pt(e);grab.p.move=grab.move+a.x-grab.a.x;grab.p.lift=grab.lift+a.y-grab.a.y;draw(pos)};
+view.onpointerup=view.onpointercancel=()=>grab=null;
+$('add').onclick=()=>{addScene();draw(pos)};
 $('iimg').onchange=async e=>{intro=fit(await load(e.target.files[0]));draw(+$('idur').value*.8)};
 $('bimg').onchange=async e=>{bgImg=await load(e.target.files[0]);$('bg').value='image'};
 addScene();draw(+$('idur').value*.8);
