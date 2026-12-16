@@ -1,29 +1,156 @@
-<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#101018">
-  <title>2 Eye Animation</title>
-  <meta name="description" content="2 Eye Animation — a creative eye animation project.">
-  <link rel="stylesheet" href="style.css">
-</head>
-<body>
-  <main class="hero">
-    <div class="eyebrow">2 EYE ANIMATION</div>
-    <h1>Bring every <span>gaze</span> to life.</h1>
-    <p>A creative space for eye animation, visual experiments and motion design.</p>
-    <a class="button" href="#about">Explore the project</a>
-    <div class="eyes" aria-label="Decorative animated eyes">
-      <div class="eye"><div class="iris"></div></div>
-      <div class="eye"><div class="iris"></div></div>
-    </div>
-  </main>
-  <section id="about" class="about">
-    <h2>About this project</h2>
-    <p>This is the starting page for 2 Eye Animation. Replace this section with your own animation, images, or interactive eye-edit tool.</p>
-  </section>
-  <footer>© <span id="year"></span> 2 Eye Animation</footer>
-  <script src="script.js"></script>
-</body>
-</html>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Head Movement Video Maker</title>
+<link href="https://fonts.googleapis.com/css2?family=Archivo+Black&display=swap" rel="stylesheet"><style>
+*{box-sizing:border-box}body{margin:0;background:#15171c;color:#eef;font:15px system-ui,sans-serif}
+main{display:grid;grid-template-columns:minmax(0,1fr) 400px;gap:20px;padding:20px}
+.stage{position:sticky;top:20px;align-self:start}#view{width:100%;max-height:80vh;object-fit:contain;background:#000}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}button{padding:9px 14px;border:0;border-radius:6px;background:#e50b2c;color:#fff;cursor:pointer}
+label{display:flex;justify-content:space-between;align-items:center;gap:10px;margin:8px 0}label input,label select{max-width:60%}label.c{justify-content:start}
+h2{font:18px 'Archivo Black',sans-serif;margin:22px 0 6px}
+.scene{border:1px solid #394050;border-radius:8px;padding:10px;margin:10px 0}
+.pics{display:grid;grid-template-columns:1fr 1fr;gap:8px}.pics canvas{width:100%;background:#555;cursor:crosshair}.pics input,.pics select{max-width:100%;width:100%}
+@media(max-width:800px){main{grid-template-columns:1fr}.stage{position:static}}
+</style></head><body>
+<main><section class="stage"><canvas id="view" width="1080" height="1080"></canvas>
+<div class="row"><button id="play">Play preview</button><button id="save">Export video</button><button id="stop">Stop</button></div><p id="msg"></p></section>
+<section class="panel">
+<h2>Intro</h2><label>Picture <input type="file" id="iimg" accept="image/*"></label>
+<label>White text <input id="t1" value="PLAYERS &amp;"></label><label>Red text <input id="t2" value="ANIME"></label>
+<label>Intro seconds <input type="number" id="idur" value="6" min="0" max="15" step="0.5"></label>
+<h2>Look and motion</h2>
+<label>Background <select id="bg"><option value="studio">White studio</option><option value="color">Colour</option><option value="image">My picture</option></select></label>
+<label>Colour <input type="color" id="col" value="#d9e2f2"></label><label>Background picture <input type="file" id="bimg" accept="image/*"></label>
+<label>Head angle (degrees) <input type="range" id="ang" min="0" max="12" step="0.5" value="5"></label>
+<label>Seconds per swing <input type="range" id="per" min="0.4" max="2.5" step="0.1" value="1.2"></label>
+<label>Zoom amount <input type="range" id="zoom" min="1" max="2" step="0.05" value="1.45"></label>
+<label>Seconds per scene <input type="number" id="sdur" value="2.7" min="1.5" max="8" step="0.1"></label>
+<label class="c"><input type="checkbox" id="shadow" checked> Full body shadow</label>
+<label class="c"><input type="checkbox" id="flash"> Red flash between scenes</label>
+<label>Music (audio or video file) <input type="file" id="music" accept="audio/*,video/*"></label>
+<h2>Scenes</h2><div id="scenes"></div><button id="add">Add scene</button></section></main>
+<script>
+const $=id=>document.getElementById(id), view=$('view'), ctx=view.getContext('2d'), W=1080;
+const scenes=[]; let intro=null, bgImg=null, run=0;
+const mk=(w,h)=>Object.assign(document.createElement('canvas'),{width:w,height:h});
+const say=t=>$('msg').textContent=t;
+const load=f=>new Promise((ok,no)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=no;i.src=URL.createObjectURL(f)});
+function fit(img){const s=Math.min(1,1400/Math.max(img.width,img.height)),c=mk(img.width*s|0,img.height*s|0);c.getContext('2d').drawImage(img,0,0,c.width,c.height);return c}
+function hasAlpha(c){const d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;let n=0;for(let i=3;i<d.length;i+=4)if(d[i]<20)n++;return n>d.length/400}
+function plainCut(c){ // flood fill from the edges, for plain backgrounds
+ const x=c.getContext('2d'),w=c.width,h=c.height,im=x.getImageData(0,0,w,h),d=im.data,ref=[d[0],d[1],d[2]],seen=new Uint8Array(w*h),q=[];
+ const push=p=>{if(!seen[p]){seen[p]=1;const i=p*4;if(Math.hypot(d[i]-ref[0],d[i+1]-ref[1],d[i+2]-ref[2])<45){d[i+3]=0;q.push(p)}}};
+ for(let i=0;i<w;i++){push(i);push((h-1)*w+i)}for(let j=0;j<h;j++){push(j*w);push(j*w+w-1)}
+ while(q.length){const p=q.pop(),px=p%w;if(px)push(p-1);if(px<w-1)push(p+1);if(p>=w)push(p-w);if(p<w*(h-1))push(p+w)}
+ x.putImageData(im,0,0)}
+async function cut(c){
+ try{say('Removing background (first time downloads a model)…');
+  const m=await import('https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.5.5/+esm');
+  const blob=await m.removeBackground(await new Promise(r=>c.toBlob(r)));
+  const out=fit(await load(blob)),x=c.getContext('2d');x.clearRect(0,0,c.width,c.height);x.drawImage(out,0,0,c.width,c.height);say('Background removed.')}
+ catch(e){plainCut(c);say('AI removal failed, so only a plain background was removed. A transparent PNG works best.')}}
+// Bends one mesh, so there is no cut: the neck stretches and the head turns
+const gc=mk(2,2),gl=gc.getContext('webgl'),N=64;
+const prog=gl.createProgram();
+[[gl.VERTEX_SHADER,'attribute vec2 p,t;varying vec2 v;void main(){v=t;gl_Position=vec4(p,0,1);}'],
+ [gl.FRAGMENT_SHADER,'precision mediump float;varying vec2 v;uniform sampler2D s;void main(){gl_FragColor=texture2D(s,v);}']].forEach(([type,src])=>{const sh=gl.createShader(type);gl.shaderSource(sh,src);gl.compileShader(sh);gl.attachShader(prog,sh)});
+gl.linkProgram(prog);gl.useProgram(prog);
+const uv=[],idx=[];for(let j=0;j<=N;j++)for(let i=0;i<=N;i++){uv.push(i/N,j/N);if(i<N&&j<N){const k=j*(N+1)+i;idx.push(k,k+1,k+N+1,k+1,k+N+2,k+N+1)}}
+function attr(name,data,buf){gl.bindBuffer(gl.ARRAY_BUFFER,buf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(data),gl.DYNAMIC_DRAW);const l=gl.getAttribLocation(prog,name);gl.enableVertexAttribArray(l);gl.vertexAttribPointer(l,2,gl.FLOAT,false,0,0)}
+const posB=gl.createBuffer(),uvB=gl.createBuffer();attr('t',uv,uvB);
+gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint16Array(idx),gl.STATIC_DRAW);
+const smooth=(a,b,x)=>{const t=Math.max(0,Math.min(1,(x-a)/(b-a)));return t*t*(3-2*t)};
+function neckInfo(p){const [a,b]=p.line||[{x:p.img.width*.42,y:p.img.height*.27},{x:p.img.width*.58,y:p.img.height*.27}];
+ const L=Math.hypot(b.x-a.x,b.y-a.y)||1;let ux=(b.x-a.x)/L,uy=(b.y-a.y)/L;if(ux<0){ux=-ux;uy=-uy}
+ return {mx:(a.x+b.x)/2,my:(a.y+b.y)/2,ux,uy,nx:uy,ny:-ux,half:L/2}}
+// 1 inside the drawn area, fading out softly around it
+function areaMask(p,soft){const key=soft.toFixed(1);if(p.mask&&p.maskKey===key)return p.mask;const A=p.area,m=[];
+ for(let i=0;i<uv.length;i+=2){const x=uv[i]*p.img.width,y=uv[i+1]*p.img.height;let inside=false,d=1e9;
+  for(let j=0,l=A.length-1;j<A.length;l=j++){const a=A[j],b=A[l];if((a.y>y)!==(b.y>y)&&x<(b.x-a.x)*(y-a.y)/(b.y-a.y)+a.x)inside=!inside;
+   const ex=b.x-a.x,ey=b.y-a.y,t=Math.max(0,Math.min(1,((x-a.x)*ex+(y-a.y)*ey)/(ex*ex+ey*ey||1)));d=Math.min(d,Math.hypot(x-a.x-ex*t,y-a.y-ey*t))}
+  m.push(inside?1:1-smooth(0,soft,d))}
+ p.maskKey=key;return p.mask=m}
+function bend(p,angle){const w=p.img.width,h=p.img.height,pad=p.pad=Math.round(h*.1),W2=w+pad*2,H2=h+pad*2;
+ if(gc.width!==W2||gc.height!==H2){gc.width=W2;gc.height=H2}
+ if(!p.tex){p.tex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,p.tex);gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,p.img);
+  [gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T].forEach(k=>gl.texParameteri(gl.TEXTURE_2D,k,gl.CLAMP_TO_EDGE));gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR)}
+ const n=neckInfo(p),soft=n.half*p.soft,reach=n.half*p.wide,pos=[],mask=p.area&&areaMask(p,soft);
+ for(let i=0;i<uv.length;i+=2){let x=uv[i]*w,y=uv[i+1]*h;const dx=x-n.mx,dy=y-n.my,side=Math.abs(dx*n.ux+dy*n.uy),up=dx*n.nx+dy*n.ny;
+  const k=p.line?smooth(-soft,soft,up)*(mask?mask[i/2]:1-smooth(reach,reach*1.7,side)):0,c=Math.cos(angle*k),q=Math.sin(angle*k);
+  x=n.mx+dx*c-dy*q;y=n.my+dx*q+dy*c;pos.push((x+pad)/W2*2-1,1-(y+pad)/H2*2)}
+ gl.viewport(0,0,W2,H2);gl.clear(gl.COLOR_BUFFER_BIT);gl.bindTexture(gl.TEXTURE_2D,p.tex);attr('p',pos,posB);gl.drawElements(gl.TRIANGLES,idx.length,gl.UNSIGNED_SHORT,0);
+ if(!p.buf||p.buf.width!==W2||p.buf.height!==H2)p.buf=mk(W2,H2);const g=p.buf.getContext('2d');g.clearRect(0,0,W2,H2);g.drawImage(gc,0,0);return p.buf}
+const swing=(t,k)=>$('ang').value*Math.PI/180*Math.sin(t*2*Math.PI/$('per').value+k*.6);
+function marks(p,el,t,k){const b=bend(p,p.drag?0:swing(t,k));if(el.width!==b.width||el.height!==b.height){el.width=b.width;el.height=b.height}
+ const g=el.getContext('2d');g.clearRect(0,0,el.width,el.height);g.drawImage(b,0,0);if(!p.line)return;
+ if(p.area){g.strokeStyle='#fc0';g.lineWidth=b.width/200;g.beginPath();p.area.forEach(a=>g.lineTo(a.x+p.pad,a.y+p.pad));if(!p.drag)g.closePath();g.stroke()}
+ g.strokeStyle='#0f8';g.lineWidth=b.width/120;g.beginPath();g.moveTo(p.line[0].x+p.pad,p.line[0].y+p.pad);g.lineTo(p.line[1].x+p.pad,p.line[1].y+p.pad);g.stroke()}
+function addScene(){
+ const s={p:[null,null],cam:'ab'},box=document.createElement('div');box.className='scene';
+ box.innerHTML=`<label>Camera <select class="cam"><option value="ab">Zoom left, pan right, out</option><option value="a">Zoom left only</option><option value="b">Zoom right only</option><option value="no">Stay wide</option></select></label><div class="pics"></div><button class="del">Remove scene</button>`;
+ box.querySelector('.cam').onchange=e=>s.cam=e.target.value;
+ box.querySelector('.del').onclick=()=>{scenes.splice(scenes.indexOf(s),1);box.remove();draw(0)};
+ ['Left','Right'].forEach((name,k)=>{const d=document.createElement('div');
+  d.innerHTML=`<b>${name} person</b><input type="file" accept="image/*"><canvas></canvas><small>1. Drag a line across the neck. 2. Then draw around the part that should move (the head and hair).</small>
+  <label>Head width<input type="range" min="1" max="5" step=".1" value="2.2"></label><label>Neck stretch<input type="range" min=".2" max="2" step=".05" value=".8"></label><label>Size<input type="range" min=".4" max="1.6" step=".02" value="1"></label><label>Left/right<input type="range" min="-300" max="300" value="0"></label><button>Remove background</button> <button class="re">Redraw selection</button>`;
+  box.querySelector('.pics').append(d);
+  const [file,wide,soft,size,move]=d.querySelectorAll('input'),el=d.querySelector('canvas');let p;
+  el.style.touchAction='none';el.live=()=>p&&marks(p,el,performance.now()/1000,k);
+  const redo=()=>{if(!p)return;draw($('idur').value*1+scenes.indexOf(s)*$('sdur').value+.1)};
+  file.onchange=async()=>{const img=fit(await load(file.files[0]));
+   p=s.p[k]={img,line:null,wide:+wide.value,soft:+soft.value,size:+size.value,move:+move.value};redo();
+   if(!hasAlpha(img))say('This picture has a background. Press "Remove background".')};
+  const at=e=>{const r=el.getBoundingClientRect();return {x:(e.clientX-r.left)*el.width/r.width-p.pad,y:(e.clientY-r.top)*el.height/r.height-p.pad}};
+  el.onpointerdown=e=>{if(!p)return;el.setPointerCapture(e.pointerId);const a=at(e);p.drag=p.line?'area':'line';if(p.line){p.area=[a];p.mask=null}else p.line=[a,a]};
+  el.onpointermove=e=>{if(!p||!p.drag)return;const a=at(e);if(p.drag==='line')p.line[1]=a;else{const l=p.area[p.area.length-1];if(Math.hypot(a.x-l.x,a.y-l.y)>p.img.width/80){p.area.push(a);p.mask=null}}};
+  el.onpointerup=el.onpointercancel=()=>{if(!p||!p.drag)return;if(p.drag==='line'){if(Math.hypot(p.line[1].x-p.line[0].x,p.line[1].y-p.line[0].y)<8)p.line=null}else if(p.area.length<5)p.area=null;p.drag=false;p.mask=null;redo()};
+  d.querySelector('.re').onclick=()=>{if(p){p.line=p.area=p.mask=null;redo()}};
+  [wide,soft,size,move].forEach((i,n)=>i.oninput=()=>{if(p){p[['wide','soft','size','move'][n]]=+i.value;redo()}});
+  d.querySelector('button').onclick=async()=>{if(p){await cut(p.img);p.tex=null;redo()}};
+ });
+ scenes.push(s);$('scenes').append(box)}
+function cover(img,g){const s=Math.max(W/img.width,W/img.height);g.drawImage(img,(W-img.width*s)/2,(W-img.height*s)/2,img.width*s,img.height*s)}
+function backdrop(){const type=$('bg').value;
+ if(type==='image'&&bgImg)return cover(bgImg,ctx);
+ ctx.fillStyle=type==='color'?$('col').value:'#f6f5f4';ctx.fillRect(-W,-W,W*3,W*3);
+ const v=ctx.createRadialGradient(W/2,W/2,W*.3,W/2,W/2,W*.8);v.addColorStop(0,'#0000');v.addColorStop(1,'#0007');ctx.fillStyle=v;ctx.fillRect(0,0,W,W)}
+function place(p,k){const s=W*1.02/p.img.height*p.size,x=W*(k?.69:.36)+p.move-p.img.width*s/2,y=W*1.03-p.img.height*s;
+ const n=neckInfo(p),r=n.half*1.8;return {s,x,y,fx:x+(n.mx+n.nx*r)*s,fy:y+(n.my+n.ny*r)*s}}
+function person(p,k,t){const b=bend(p,swing(t,k)),q=place(p,k);ctx.save();
+ if($('shadow').checked){ctx.shadowColor='#0006';ctx.shadowBlur=35;ctx.shadowOffsetX=45;ctx.shadowOffsetY=18}
+ ctx.drawImage(b,q.x-p.pad*q.s,q.y-p.pad*q.s,b.width*q.s,b.height*q.s);ctx.restore()}
+const ease=x=>x<.5?4*x*x*x:1-(-2*x+2)**3/2;
+function camera(s,u){ // timings measured from the reference video
+ const wide={z:1,x:W/2,y:W/2},Z=+$('zoom').value,face=k=>{if(!s.p[k])return wide;const q=place(s.p[k],k);return {z:Z,x:q.fx,y:q.fy+W*.08}};
+ const A=face(s.cam==='b'?1:0),B=s.cam==='ab'?face(1):A;
+ const keys=s.cam==='no'?[[0,wide],[1,{...wide,z:1.08}]]:[[0,wide],[.22,{...wide,z:1.05}],[.38,A],[.5,{...A,z:A.z*1.02}],[.66,B],[.78,{...B,z:B.z*1.02}],[.95,wide],[1,wide]];
+ let i=1;while(i<keys.length-1&&u>keys[i][0])i++;const [t0,a]=keys[i-1],[t1,b]=keys[i],e=ease(Math.min(1,(u-t0)/(t1-t0)));
+ const m=n=>a[n]+(b[n]-a[n])*e,z=m('z'),h=W/2/z,clamp=v=>Math.max(h,Math.min(W-h,v));return {z,x:clamp(m('x')),y:clamp(m('y'))}}
+const total=()=>+$('idur').value+scenes.length*$('sdur').value;
+function draw(t){const I=+$('idur').value,D=+$('sdur').value;ctx.setTransform(1,0,0,1,0,0);
+ if(t<I){ctx.fillStyle='#000';ctx.fillRect(0,0,W,W);const z=.62+.38*(1-(1-t/I)**1.6);
+  ctx.save();ctx.globalAlpha=Math.min(1,t/.6);ctx.translate(W/2,W/2);ctx.scale(z,z);ctx.shadowColor='#fff';ctx.shadowBlur=30;
+  if(intro){const s=Math.min(620/intro.width,560/intro.height);ctx.drawImage(intro,-intro.width*s/2,120-intro.height*s,intro.width*s,intro.height*s)}
+  const a=$('t1').value+' ',b=$('t2').value;ctx.font="96px 'Archivo Black',sans-serif";const wa=ctx.measureText(a).width,w=wa+ctx.measureText(b).width,f=Math.min(1,1000/w);
+  ctx.scale(f,f);ctx.fillStyle='#fff';ctx.fillText(a,-w/2,180/f);ctx.fillStyle=ctx.shadowColor='#f4082b';ctx.fillText(b,-w/2+wa,180/f);ctx.restore();return}
+ const n=Math.min(scenes.length-1,Math.floor((t-I)/D)),s=scenes[n];if(!s)return backdrop();
+ const local=t-I-n*D,c=camera(s,local/D);ctx.translate(W/2,W/2);ctx.scale(c.z,c.z);ctx.translate(-c.x,-c.y);backdrop();
+ s.p.forEach((p,k)=>p&&person(p,k,local));ctx.setTransform(1,0,0,1,0,0);
+ if($('flash').checked&&n&&local<.25){ctx.fillStyle=`rgba(210,10,50,${.75*(1-local/.25)})`;ctx.fillRect(0,0,W,W)}}
+let rec=null,audio=null,url=null;
+function stop(){run++;if(rec&&rec.state!=='inactive')rec.stop();rec=null;if(audio){audio.pause();audio=null}}
+async function start(record){stop();const id=run;await document.fonts.load("96px 'Archivo Black'");
+ const stream=record?view.captureStream(60):null,f=$('music').files[0];
+ if(f){audio=new Audio(URL.createObjectURL(f));
+  if(record){const ac=new AudioContext(),dest=ac.createMediaStreamDestination();ac.createMediaElementSource(audio).connect(dest);stream.addTrack(dest.stream.getAudioTracks()[0])}
+  await audio.play()}
+ if(record){const type=['video/mp4;codecs=avc1,mp4a.40.2','video/webm;codecs=vp9,opus','video/webm'].find(m=>MediaRecorder.isTypeSupported(m)),parts=[];
+  rec=new MediaRecorder(stream,{mimeType:type,videoBitsPerSecond:10e6});rec.ondataavailable=e=>parts.push(e.data);
+  rec.onstop=()=>{if(url)URL.revokeObjectURL(url);url=URL.createObjectURL(new Blob(parts,{type}));
+   Object.assign(document.createElement('a'),{href:url,download:'video.'+(type.includes('mp4')?'mp4':'webm')}).click();say('Video saved to your downloads.')};
+  rec.start();say('Recording. Keep this tab open and visible.')}
+ const t0=performance.now();(function tick(now){if(id!==run)return;const t=Math.max(0,(now-t0)/1000);draw(Math.min(t,total()-.001));if(t<total())requestAnimationFrame(tick);else stop()})(t0)}
+$('play').onclick=()=>start(false);$('save').onclick=()=>start(true);$('stop').onclick=stop;$('add').onclick=addScene;
+$('iimg').onchange=async e=>{intro=fit(await load(e.target.files[0]));draw(+$('idur').value*.8)};
+$('bimg').onchange=async e=>{bgImg=await load(e.target.files[0]);$('bg').value='image'};
+addScene();draw(+$('idur').value*.8);
+(function live(){document.querySelectorAll('.pics canvas').forEach(c=>c.live&&c.live());requestAnimationFrame(live)})();
+</script></body></html>
