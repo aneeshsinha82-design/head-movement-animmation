@@ -9,9 +9,10 @@ h2{font:18px 'Archivo Black',sans-serif;margin:22px 0 6px}
 .scene{border:1px solid #394050;border-radius:8px;padding:10px;margin:10px 0}
 .pics{display:grid;grid-template-columns:1fr 1fr;gap:8px}.pics canvas{width:100%;background:#555;cursor:crosshair}.pics input,.pics select{max-width:100%;width:100%}
 @media(max-width:800px){main{grid-template-columns:1fr}.stage{position:static}}
+#tl{display:flex;gap:2px}#tl button{min-width:0;overflow:hidden;white-space:nowrap;padding:8px 2px;background:#394050}#tl button.on{background:#e50b2c}#seek{width:100%}
 </style></head><body>
 <main><section class="stage"><canvas id="view" width="1080" height="1080"></canvas>
-<div class="row"><button id="play">Play preview</button><button id="save">Export video</button><button id="stop">Stop</button></div><p id="msg"></p></section>
+<div class="row"><button id="play">Play preview</button><button id="save">Export video</button><button id="stop">Stop</button></div><div id="tl"></div><input type="range" id="seek" min="0" max="1000" value="0" aria-label="Timeline position"><div class="row"><span id="time"></span><button id="undo">Undo last step (Ctrl+Z)</button></div><p id="msg"></p></section>
 <section class="panel">
 <h2>Intro</h2><label>Picture <input type="file" id="iimg" accept="image/*"></label>
 <label>White text <input id="t1" value="PLAYERS &amp;"></label><label>Red text <input id="t2" value="ANIME"></label>
@@ -29,7 +30,7 @@ h2{font:18px 'Archivo Black',sans-serif;margin:22px 0 6px}
 <h2>Scenes</h2><div id="scenes"></div><button id="add">Add scene</button></section></main>
 <script>
 const $=id=>document.getElementById(id), view=$('view'), ctx=view.getContext('2d'), W=1080;
-const scenes=[]; let intro=null, bgImg=null, run=0;
+const scenes=[],steps=[];let pos=0,tlKey=''; let intro=null, bgImg=null, run=0;
 const mk=(w,h)=>Object.assign(document.createElement('canvas'),{width:w,height:h});
 const say=t=>$('msg').textContent=t;
 const load=f=>new Promise((ok,no)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=no;i.src=URL.createObjectURL(f)});
@@ -96,24 +97,30 @@ function addScene(){
  const s={p:[null,null],cam:'ab'},box=document.createElement('div');box.className='scene';
  box.innerHTML=`<label>Camera <select class="cam"><option value="ab">Zoom left, pan right, out</option><option value="a">Zoom left only</option><option value="b">Zoom right only</option><option value="no">Stay wide</option></select></label><div class="pics"></div><button class="del">Remove scene</button>`;
  box.querySelector('.cam').onchange=e=>s.cam=e.target.value;
- box.querySelector('.del').onclick=()=>{scenes.splice(scenes.indexOf(s),1);box.remove();draw(0)};
+ box.querySelector('.del').onclick=()=>{const n=scenes.indexOf(s);scenes.splice(n,1);box.remove();draw(0);steps.push({undo:()=>{scenes.splice(n,0,s);$('scenes').insertBefore(box,$('scenes').children[n]||null);draw(0)}})};
  ['Left','Right'].forEach((name,k)=>{const d=document.createElement('div');
   d.innerHTML=`<b>${name} person</b><input type="file" accept="image/*"><canvas></canvas><small>Drag along the bottom of the head (under the chin). Only what is inside the yellow shape moves. To correct it, draw your own loop.</small>
-  <label>Head width<input type="range" min="1" max="5" step=".1" value="2.2"></label><label>Neck stretch<input type="range" min=".1" max="1.5" step=".05" value=".35"></label><label>Size<input type="range" min=".4" max="1.6" step=".02" value="1"></label><label>Left/right<input type="range" min="-300" max="300" value="0"></label><button>Remove background</button> <button class="re">Redraw selection</button>`;
+  <label>Head width<input type="range" min="1" max="5" step=".1" value="2.2"></label><label>Neck stretch<input type="range" min=".1" max="1.5" step=".05" value=".35"></label><label>Size<input type="range" min=".4" max="1.6" step=".02" value="1"></label><label>Left/right<input type="range" min="-300" max="300" value="0"></label><button>Remove background</button> <button class="re">Redraw selection</button> <button class="un">Undo</button>`;
   box.querySelector('.pics').append(d);
   const [file,wide,soft,size,move]=d.querySelectorAll('input'),el=d.querySelector('canvas');let p;
+  // returns a function that puts this person back exactly as it is now
+  const snap=()=>{const o=p&&{...p,line:p.line&&p.line.map(a=>({...a})),area:p.area&&p.area.slice(),mask:null,drag:false,tex:null,buf:null};
+   return ()=>{if(p&&p.tex)gl.deleteTexture(p.tex);p=s.p[k]=o;if(o){wide.value=o.wide;soft.value=o.soft;size.value=o.size;move.value=o.move;redo()}else{el.width=el.width;file.value='';draw(pos)}}};
+  const save=()=>steps.push({d,undo:snap()});
+  d.querySelector('.un').onclick=()=>undo(d);
   el.style.touchAction='none';el.live=()=>p&&marks(p,el,performance.now()/1000,k);
   const redo=()=>{if(!p)return;draw($('idur').value*1+scenes.indexOf(s)*$('sdur').value+.1)};
-  file.onchange=async()=>{const img=fit(await load(file.files[0]));
+  file.onchange=async()=>{if(!file.files[0])return;const img=fit(await load(file.files[0]));save();
    p=s.p[k]={img,line:null,wide:+wide.value,soft:+soft.value,size:+size.value,move:+move.value};redo();
    if(!hasAlpha(img))say('This picture has a background. Press "Remove background".')};
   const at=e=>{const r=el.getBoundingClientRect();return {x:(e.clientX-r.left)*el.width/r.width-p.pad,y:(e.clientY-r.top)*el.height/r.height-p.pad}};
-  el.onpointerdown=e=>{if(!p)return;el.setPointerCapture(e.pointerId);const a=at(e);p.drag=p.line?'area':'line';if(p.line){p.area=[a];p.mask=null;p.auto=false}else p.line=[a,a]};
+  el.onpointerdown=e=>{if(!p)return;save();el.setPointerCapture(e.pointerId);const a=at(e);p.drag=p.line?'area':'line';if(p.line){p.area=[a];p.mask=null;p.auto=false}else p.line=[a,a]};
   el.onpointermove=e=>{if(!p||!p.drag)return;const a=at(e);if(p.drag==='line')p.line[1]=a;else{const l=p.area[p.area.length-1];if(Math.hypot(a.x-l.x,a.y-l.y)>p.img.width/80){p.area.push(a);p.mask=null}}};
   el.onpointerup=el.onpointercancel=()=>{if(!p||!p.drag)return;if(p.drag==='line'){if(Math.hypot(p.line[1].x-p.line[0].x,p.line[1].y-p.line[0].y)<8)p.line=null;else p.area=autoArea(p)}else if(p.area.length<5)p.area=autoArea(p);p.drag=false;p.mask=null;redo()};
-  d.querySelector('.re').onclick=()=>{if(p){p.line=p.area=p.mask=null;redo()}};
-  [wide,soft,size,move].forEach((i,n)=>i.oninput=()=>{if(p){p[['wide','soft','size','move'][n]]=+i.value;if(n===0&&p.auto)p.area=autoArea(p);redo()}});
-  d.querySelector('button').onclick=async()=>{if(p){await cut(p.img);p.tex=null;redo()}};
+  d.querySelector('.re').onclick=()=>{if(p){save();p.line=p.area=p.mask=null;redo()}};
+  [wide,soft,size,move].forEach((i,n)=>i.onchange=()=>i.busy=false);
+  [wide,soft,size,move].forEach((i,n)=>i.oninput=()=>{if(p){if(!i.busy){save();i.busy=true}p[['wide','soft','size','move'][n]]=+i.value;if(n===0&&p.auto)p.area=autoArea(p);redo()}});
+  d.querySelector('button').onclick=async()=>{if(p){save();const c=mk(p.img.width,p.img.height);c.getContext('2d').drawImage(p.img,0,0);p.img=c;await cut(c);p.tex=null;redo()}};
  });
  scenes.push(s);$('scenes').append(box)}
 function cover(img,g){const s=Math.max(W/img.width,W/img.height);g.drawImage(img,(W-img.width*s)/2,(W-img.height*s)/2,img.width*s,img.height*s)}
@@ -147,17 +154,28 @@ function draw(t){const I=+$('idur').value,D=+$('sdur').value;ctx.setTransform(1,
 let rec=null,audio=null,url=null;
 function stop(){run++;if(rec&&rec.state!=='inactive')rec.stop();rec=null;if(audio){audio.pause();audio=null}}
 async function start(record){stop();const id=run;await document.fonts.load("96px 'Archivo Black'");
- const stream=record?view.captureStream(60):null,f=$('music').files[0];
+ const from=!record&&pos<total()-.1?pos:0,stream=record?view.captureStream(60):null,f=$('music').files[0];
  if(f){audio=new Audio(URL.createObjectURL(f));
   if(record){const ac=new AudioContext(),dest=ac.createMediaStreamDestination();ac.createMediaElementSource(audio).connect(dest);stream.addTrack(dest.stream.getAudioTracks()[0])}
-  await audio.play()}
+  audio.currentTime=record?0:from;await audio.play().catch(()=>{})}
  if(record){const type=['video/mp4;codecs=avc1,mp4a.40.2','video/webm;codecs=vp9,opus','video/webm'].find(m=>MediaRecorder.isTypeSupported(m)),parts=[];
   rec=new MediaRecorder(stream,{mimeType:type,videoBitsPerSecond:10e6});rec.ondataavailable=e=>parts.push(e.data);
   rec.onstop=()=>{if(url)URL.revokeObjectURL(url);url=URL.createObjectURL(new Blob(parts,{type}));
    Object.assign(document.createElement('a'),{href:url,download:'video.'+(type.includes('mp4')?'mp4':'webm')}).click();say('Video saved to your downloads.')};
   rec.start();say('Recording. Keep this tab open and visible.')}
- const t0=performance.now();(function tick(now){if(id!==run)return;const t=Math.max(0,(now-t0)/1000);draw(Math.min(t,total()-.001));if(t<total())requestAnimationFrame(tick);else stop()})(t0)}
-$('play').onclick=()=>start(false);$('save').onclick=()=>start(true);$('stop').onclick=stop;$('add').onclick=addScene;
+ const t0=performance.now();(function tick(now){if(id!==run)return;const t=from+Math.max(0,(now-t0)/1000);draw(Math.min(t,total()-.001));if(t<total())requestAnimationFrame(tick);else stop()})(t0)}
+function undo(d){let i=steps.length-1;while(i>=0&&d&&steps[i].d!==d)i--;if(i<0)return say('Nothing to undo.');steps.splice(i,1)[0].undo();say('Undone.')}
+$('undo').onclick=()=>undo();
+addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){e.preventDefault();undo()}});
+function mark(t){pos=t;const I=+$('idur').value,D=+$('sdur').value,key=[I,D,scenes.length].join();
+ if(key!==tlKey){tlKey=key;$('tl').textContent='';[['Intro',0,I],...scenes.map((s,i)=>['Scene '+(i+1),I+i*D,D])].forEach(([name,from,len])=>{if(!len)return;
+  const b=Object.assign(document.createElement('button'),{textContent:name,onclick:()=>{if(rec)return;stop();draw(from+len*.1)}});b.style.flex=len+' 1 0';b.dataset.a=from;b.dataset.b=from+len;$('tl').append(b)})}
+ [...$('tl').children].forEach(b=>b.className=t>=+b.dataset.a&&t<+b.dataset.b?'on':'');
+ $('seek').value=t/total()*1000||0;$('time').textContent=t.toFixed(1)+' s of '+total().toFixed(1)+' s'}
+const paint=draw;draw=t=>{paint(t);mark(t)};
+$('seek').oninput=()=>{if(rec)return;stop();draw(Math.min($('seek').value/1000*total(),total()-.001))};
+$('idur').onchange=$('sdur').onchange=()=>{stop();draw(0)};
+$('play').onclick=()=>start(false);$('save').onclick=()=>start(true);$('stop').onclick=stop;$('add').onclick=()=>{addScene();draw(pos)};
 $('iimg').onchange=async e=>{intro=fit(await load(e.target.files[0]));draw(+$('idur').value*.8)};
 $('bimg').onchange=async e=>{bgImg=await load(e.target.files[0]);$('bg').value='image'};
 addScene();draw(+$('idur').value*.8);
