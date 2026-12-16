@@ -22,6 +22,8 @@ h2{font:18px 'Archivo Black',sans-serif;margin:22px 0 6px}
 <label>Colour <input type="color" id="col" value="#d9e2f2"></label><label>Background picture <input type="file" id="bimg" accept="image/*"></label>
 <label>Head angle (degrees) <input type="range" id="ang" min="0" max="10" step="0.5" value="4"></label>
 <label>Head speed <input type="range" id="per" min="0.4" max="2" step="0.1" value="1"></label>
+<label>Character size <input type="range" id="csize" min="0.5" max="1.4" step="0.02" value="1"></label>
+<label>Final zoom out <input type="range" id="endz" min="0" max="0.3" step="0.01" value="0.12"></label>
 <label>Zoom amount <input type="range" id="zoom" min="1" max="2" step="0.05" value="1.45"></label>
 <label>Seconds per scene <input type="number" id="sdur" value="2.65" min="1.5" max="8" step="0.05"></label>
 <label class="c"><input type="checkbox" id="shadow" checked> Full body shadow</label>
@@ -144,7 +146,7 @@ function backdrop(){const type=$('bg').value;
  if(type==='image'&&bgImg)return cover(bgImg,ctx);
  ctx.fillStyle=type==='color'?$('col').value:'#f6f5f4';ctx.fillRect(-W,-W,W*3,W*3);
  const v=ctx.createRadialGradient(W/2,W/2,W*.3,W/2,W/2,W*.8);v.addColorStop(0,'#0000');v.addColorStop(1,'#0007');ctx.fillStyle=v;ctx.fillRect(0,0,W,W)}
-function place(p,k){const s=W*1.02/p.img.height*p.size,x=W*(k?.69:.36)+p.move-p.img.width*s/2,y=W*1.03-p.img.height*s;
+function place(p,k){const s=W*1.02/p.img.height*p.size*$('csize').value,x=W*(k?.69:.36)+p.move-p.img.width*s/2,y=W*1.03-p.img.height*s;
  const n=neckInfo(p),r=n.half*1.8;return {s,x,y,fx:x+(n.mx+n.nx*r)*s,fy:y+(n.my+n.ny*r)*s}}
 function person(p,k,t,shot){const b=bend(p,swing(t,k,shot)),q=place(p,k);ctx.save();
  if($('shadow').checked){ctx.shadowColor='#0006';ctx.shadowBlur=35;ctx.shadowOffsetX=45;ctx.shadowOffsetY=18}
@@ -163,7 +165,12 @@ function draw(t){const I=+$('idur').value,D=+$('sdur').value;ctx.setTransform(1,
   const a=$('t1').value+' ',b=$('t2').value;ctx.font="96px 'Archivo Black',sans-serif";const wa=ctx.measureText(a).width,w=wa+ctx.measureText(b).width,f=Math.min(1,1000/w);
   ctx.scale(f,f);ctx.fillStyle='#fff';ctx.fillText(a,-w/2,180/f);ctx.fillStyle=ctx.shadowColor='#f4082b';ctx.fillText(b,-w/2+wa,180/f);ctx.restore();return}
  let n=0;while(n<scenes.length-1&&t>=startOf(n+1))n++;const s=scenes[n];if(!s)return backdrop();
- const local=t-startOf(n),shot=shotOf(n),c=camera(s,Math.min(1,local/dur(n)),shot);ctx.translate(W/2,W/2);ctx.scale(c.z,c.z);ctx.translate(-c.x,-c.y);backdrop();
+ const local=t-startOf(n),shot=shotOf(n),c=camera(s,Math.min(1,local/dur(n)),shot);// the last scene ends by pulling back a little, anchored at the bottom so nobody floats
+ const e=n===scenes.length-1?ease(Math.max(0,Math.min(1,(local/dur(n)-.72)/.24))):0,mix=(a,b)=>a+(b-a)*e;
+ const z=mix(c.z,1-$('endz').value),py=mix(W/2,W),qx=mix(c.x,W/2),qy=mix(c.y,W);
+ const zb=Math.max(1,z),hb=W/2/zb,inside=v=>Math.max(hb,Math.min(W-hb,v));
+ ctx.translate(W/2,W/2);ctx.scale(zb,zb);ctx.translate(-inside(qx),-inside(qy+(W/2-py)/z));backdrop();
+ ctx.setTransform(1,0,0,1,0,0);ctx.translate(W/2,py);ctx.scale(z,z);ctx.translate(-qx,-qy);
  s.p.forEach((p,k)=>p&&person(p,k,local,shot));ctx.setTransform(1,0,0,1,0,0);
  if($('flash').checked&&n&&n===scenes.length-1&&local<.7){ctx.fillStyle=`rgba(210,10,50,${.75*(1-local/.7)})`;ctx.fillRect(0,0,W,W)}}
 let rec=null,audio=null,url=null;
@@ -189,6 +196,7 @@ function mark(t){pos=t;const I=+$('idur').value,key=[I,$('sdur').value,...scenes
  $('seek').value=t/total()*1000||0;$('time').textContent=t.toFixed(1)+' s of '+total().toFixed(1)+' s'}
 const paint=draw;draw=t=>{paint(t);mark(t)};
 $('seek').oninput=()=>{if(rec)return;stop();draw(Math.min($('seek').value/1000*total(),total()-.001))};
+$('csize').oninput=$('endz').oninput=()=>{if(!rec){stop();draw($('endz')===document.activeElement?total()-.01:pos)}};
 $('idur').onchange=$('sdur').onchange=()=>{stop();draw(0)};
 $('play').onclick=()=>start(false);$('save').onclick=()=>start(true);$('stop').onclick=stop;$('add').onclick=()=>{addScene();draw(pos)};
 $('iimg').onchange=async e=>{intro=fit(await load(e.target.files[0]));draw(+$('idur').value*.8)};
