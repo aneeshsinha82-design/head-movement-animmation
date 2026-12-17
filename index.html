@@ -1963,12 +1963,28 @@ const say=t=>$('msg').textContent=t;
 const load=f=>new Promise((ok,no)=>{const i=new Image();i.onload=()=>ok(i);i.onerror=no;i.src=URL.createObjectURL(f)});
 function fit(img){const s=Math.min(1,1400/Math.max(img.width,img.height)),c=mk(img.width*s|0,img.height*s|0);c.getContext('2d').drawImage(img,0,0,c.width,c.height);return c}
 function hasAlpha(c){const d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;let n=0;for(let i=3;i<d.length;i+=4)if(d[i]<20)n++;return n>d.length/400}
-function plainCut(c){ // flood fill from the edges, for plain backgrounds
- const x=c.getContext('2d'),w=c.width,h=c.height,im=x.getImageData(0,0,w,h),d=im.data,ref=[d[0],d[1],d[2]],seen=new Uint8Array(w*h),q=[];
- const push=p=>{if(!seen[p]){seen[p]=1;const i=p*4;if(Math.hypot(d[i]-ref[0],d[i+1]-ref[1],d[i+2]-ref[2])<45){d[i+3]=0;q.push(p)}}};
- for(let i=0;i<w;i++){push(i);push((h-1)*w+i)}for(let j=0;j<h;j++){push(j*w);push(j*w+w-1)}
- while(q.length){const p=q.pop(),px=p%w;if(px)push(p-1);if(px<w-1)push(p+1);if(p>=w)push(p-w);if(p<w*(h-1))push(p+w)}
- x.putImageData(im,0,0)}
+// removes one colour, spreading inwards from the seed pixels, and softens the edge
+function flood(src,seeds,ref,tol){const w=src.width,h=src.height,out=mk(w,h),x=out.getContext('2d');x.drawImage(src,0,0);
+ const im=x.getImageData(0,0,w,h),d=im.data,seen=new Uint8Array(w*h),gone=new Uint8Array(w*h),q=new Int32Array(w*h);let end=0;
+ const dist=i=>Math.hypot(d[i]-ref[0],d[i+1]-ref[1],d[i+2]-ref[2]);
+ const push=(p,from)=>{if(seen[p])return;const i=p*4,v=d[i+3]<20?0:dist(i);
+  // the second test follows gentle studio shading without jumping across an edge
+  if(v<tol||(from>=0&&v<tol*1.8&&Math.abs(d[i]-d[from*4])+Math.abs(d[i+1]-d[from*4+1])+Math.abs(d[i+2]-d[from*4+2])<8)){seen[p]=gone[p]=1;q[end++]=p}};
+ seeds.forEach(p=>push(p,-1));
+ for(let n=0;n<end;n++){const p=q[n],px=p%w;if(px)push(p-1,p);if(px<w-1)push(p+1,p);if(p>=w)push(p-w,p);if(p<w*(h-1))push(p+w,p)}
+ for(let p=0;p<w*h;p++){if(gone[p]){d[p*4+3]=0;continue}if(!(gone[p-1]||gone[p+1]||gone[p-w]||gone[p+w]))continue;const i=p*4,v=dist(i);
+  if(v<tol*2.2){const a=Math.max(.3,Math.min(1,(v-tol*.6)/(tol*1.6)));for(let k=0;k<3;k++)d[i+k]=(d[i+k]-ref[k]*(1-a))/a;d[i+3]*=a}}
+ x.putImageData(im,0,0);return out}
+// returns the cut picture if the border is mostly one colour, otherwise null
+function autoCut(src,tol){if(!tol||hasAlpha(src))return null;const w=src.width,h=src.height,d=src.getContext('2d').getImageData(0,0,w,h).data,edge=[];
+ for(let i=0;i<w;i++)edge.push(i,(h-1)*w+i);for(let j=1;j<h-1;j++)edge.push(j*w,j*w+w-1);
+ // the bottom is ignored because a half-length body usually fills it
+ const top=edge.filter(p=>p<w*(h-1)),ref=[0,1,2].map(k=>top.map(p=>d[p*4+k]).sort((a,b)=>a-b)[top.length>>1]);
+ if(top.filter(p=>Math.hypot(d[p*4]-ref[0],d[p*4+1]-ref[1],d[p*4+2]-ref[2])<tol*1.5).length<top.length*.65)return null;
+ return flood(src,edge,ref,tol)}
+function eraseSpot(p,pt){const x=Math.round(pt.x),y=Math.round(pt.y),w=p.img.width;if(x<0||y<0||x>=w||y>=p.img.height)return false;
+ const c=p.img.getContext('2d').getImageData(x,y,1,1).data;if(c[3]<20)return false;p.img=flood(p.img,[y*w+x],c,+p.tol||24);return true}
+function plainCut(c){const out=autoCut(c,30);if(out){const x=c.getContext('2d');x.clearRect(0,0,c.width,c.height);x.drawImage(out,0,0)}}
 async function cut(c){
  try{say('Removing background (first time downloads a model)…');
   const m=await import('https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.5.5/+esm');
@@ -2057,24 +2073,26 @@ function addScene(){
  box.querySelector('.del').onclick=()=>{const n=scenes.indexOf(s);scenes.splice(n,1);box.remove();draw(0);steps.push({undo:()=>{scenes.splice(n,0,s);$('scenes').insertBefore(box,$('scenes').children[n]||null);draw(0)}})};
  ['Left','Right'].forEach((name,k)=>{const d=document.createElement('div');
   d.innerHTML=`<b>${name} person</b><input type="file" accept="image/*"><canvas></canvas><small>Pencil: draw freehand around the head, or just along the bottom of it. Only what is inside the yellow shape moves. Draw again to replace it.</small>
-  <label>Head width<input type="range" min="1" max="5" step=".1" value="2.2"></label><label>Neck stretch<input type="range" min=".1" max="1.5" step=".05" value=".35"></label><label>Size<input type="range" min=".4" max="1.6" step=".02" value="1"></label><label>Left/right<input type="range" min="-300" max="300" value="0"></label><button>Remove background</button> <button class="det">Auto detect head</button> <button class="re">Redraw selection</button> <button class="un">Undo</button>`;
+  <label>Head width<input type="range" min="1" max="5" step=".1" value="2.2"></label><label>Neck stretch<input type="range" min=".1" max="1.5" step=".05" value=".35"></label><label>Size<input type="range" min=".4" max="1.6" step=".02" value="1"></label><label>Left/right<input type="range" min="-300" max="300" value="0"></label><label>Background removal<input class="tol" type="range" min="0" max="70" step="2" value="24"></label><small>Tap a leftover patch on the picture to erase it.</small><button>AI remove (busy background)</button> <button class="det">Auto detect head</button> <button class="re">Redraw selection</button> <button class="un">Undo</button>`;
   box.querySelector('.pics').append(d);
-  const [file,wide,soft,size,move]=d.querySelectorAll('input'),el=d.querySelector('canvas');let p;
+  const [file,wide,soft,size,move]=d.querySelectorAll('input'),el=d.querySelector('canvas'),strength=d.querySelector('.tol');let p;
+  strength.onchange=()=>{if(!p)return;save();p.tol=+strength.value;p.img=autoCut(p.orig,p.tol)||p.orig;p.tex=null;if(!p.line||p.detected)detect(p);redo()};
   // returns a function that puts this person back exactly as it is now
   const snap=()=>{const o=p&&{...p,stroke:null,line:p.line&&p.line.map(a=>({...a})),area:p.area&&p.area.slice(),mask:null,drag:false,tex:null,buf:null};
-   return ()=>{if(p&&p.tex)gl.deleteTexture(p.tex);p=s.p[k]=o;if(o){wide.value=o.wide;soft.value=o.soft;size.value=o.size;move.value=o.move;redo()}else{el.width=el.width;file.value='';draw(pos)}}};
+   return ()=>{if(p&&p.tex)gl.deleteTexture(p.tex);p=s.p[k]=o;if(o){wide.value=o.wide;soft.value=o.soft;size.value=o.size;move.value=o.move;strength.value=o.tol;redo()}else{el.width=el.width;file.value='';draw(pos)}}};
   const save=()=>steps.push({d,undo:snap()});
   d.querySelector('.det').onclick=()=>{if(!p)return;save();if(detect(p))redo();else say('Could not find the neck. Draw around the head with the pencil.')};
   d.querySelector('.un').onclick=()=>undo(d);
   el.style.touchAction='none';el.live=()=>p&&marks(p,el,performance.now()/1000,k);
   const redo=()=>{if(!p)return;draw($('idur').value*1+scenes.indexOf(s)*$('sdur').value+.1)};
-  file.onchange=async()=>{if(!file.files[0])return;const img=fit(await load(file.files[0]));save();
-   p=s.p[k]={img,line:null,wide:+wide.value,soft:+soft.value,size:+size.value,move:+move.value};const found=detect(p);redo();if(found)say('Head found. Draw with the pencil to correct it.');else
-   if(!hasAlpha(img))say('This picture has a background. Press "Remove background".')};
+  file.onchange=async()=>{if(!file.files[0])return;const orig=fit(await load(file.files[0])),img=autoCut(orig,24)||orig;save();
+   p=s.p[k]={img,orig,tol:24,line:null,wide:+wide.value,soft:+soft.value,size:+size.value,move:+move.value};const found=detect(p);strength.value=24;redo();if(found)say('Head found. Draw with the pencil to correct it.');else
+   if(!hasAlpha(img))say('This picture has a background. Press "AI remove".')};
   const at=e=>{const r=el.getBoundingClientRect();return {x:(e.clientX-r.left)*el.width/r.width-p.pad,y:(e.clientY-r.top)*el.height/r.height-p.pad}};
   el.onpointerdown=e=>{if(!p)return;el.setPointerCapture(e.pointerId);p.drag=true;p.stroke=[at(e)]};
   el.onpointermove=e=>{if(!p||!p.drag)return;const a=at(e),l=p.stroke[p.stroke.length-1];if(Math.hypot(a.x-l.x,a.y-l.y)>p.img.width/150)p.stroke.push(a)};
-  el.onpointerup=el.onpointercancel=()=>{if(!p||!p.drag)return;const S=p.stroke,undoIt=snap();p.drag=false;p.stroke=null;if(pencil(p,S)){steps.push({d,undo:undoIt});redo()}};
+  el.onpointerup=el.onpointercancel=()=>{if(!p||!p.drag)return;const S=p.stroke,undoIt=snap();p.drag=false;p.stroke=null;const tap=S.every(a=>Math.hypot(a.x-S[0].x,a.y-S[0].y)<p.img.width/60);
+   if(tap){if(eraseSpot(p,S[0])){p.tex=null;steps.push({d,undo:undoIt});redo()}}else if(pencil(p,S)){steps.push({d,undo:undoIt});redo()}};
   d.querySelector('.re').onclick=()=>{if(p){save();p.line=p.area=p.mask=null;redo()}};
   [wide,soft,size,move].forEach((i,n)=>i.onchange=()=>i.busy=false);
   [wide,soft,size,move].forEach((i,n)=>i.oninput=()=>{if(p){if(!i.busy){save();i.busy=true}p[['wide','soft','size','move'][n]]=+i.value;if(n===0&&p.auto)p.area=autoArea(p);redo()}});
