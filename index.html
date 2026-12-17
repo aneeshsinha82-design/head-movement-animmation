@@ -184,7 +184,12 @@ const ease=x=>x<.5?4*x*x*x:1-(-2*x+2)**3/2;
 function camera(s,u,shot){const Z=(+$('zoom').value-1)/.45,face=k=>{const q=s.p[k]||s.p[1-k];if(!q)return {x:W/2,y:W/2};const f=place(q,s.p[k]?k:1-k);return {x:f.fx,y:f.fy+W*.08}};
  const A=face(0),B=face(1),i=u*(MOTION[shot].length-1.001);let z=sample(shot,i,0),p=sample(shot,i,1),side=sample(shot,i,2);
  if(s.cam==='a')side=0;if(s.cam==='b')side=1;if(s.cam==='no')p=0,z=1+u*.08;
- z=Math.max(1,1+(z-1)*Z);const mix=(a,b,t)=>a+(b-a)*t,h=W/2/z,clamp=v=>Math.max(h,Math.min(W-h,v));
+ z=Math.max(1,1+(z-1)*Z);
+ // default sequence: far, ease in, pause, first face, second face, far again. [time, zoom, focus, left→right]
+ if(s.cam[0]!=='s'&&s.cam!=='no'){const far=.92,end=shot===4||s===scenes[scenes.length-1]?1-$('endz').value:far;
+  const K=[[0,far,0,0],[.07,far,0,0],[.2,1.15,0,0],[.28,1.17,0,0],[.38,1.85,1,0],[.48,1.9,1,0],[.6,1.85,1,1],[.71,1.9,1,1],[.87,end,0,1],[1,end,0,1]];
+  let j=1;while(j<K.length-1&&u>K[j][0])j++;const P=K[j-1],Q=K[j],t=ease(Math.max(0,Math.min(1,(u-P[0])/(Q[0]-P[0])))),m=n=>P[n]+(Q[n]-P[n])*t;
+  z=m(1);if(z>1)z=1+(z-1)*Z;p=m(2);side=s.cam==='a'?0:s.cam==='b'?1:m(3)}const mix=(a,b,t)=>a+(b-a)*t,h=W/2/z,clamp=v=>z<1?W/2:Math.max(h,Math.min(W-h,v));
  return {z,x:clamp(mix(W/2,mix(A.x,B.x,side),p)),y:clamp(mix(W/2,mix(A.y,B.y,side),p))}}
 const total=()=>startOf(scenes.length);
 const jolt=(shot,u,key)=>{const a=SHAKE[shot][key];return a[Math.min(a.length-1,Math.floor(u*a.length))]};
@@ -196,9 +201,9 @@ function draw(t){const I=+$('idur').value,D=+$('sdur').value;ctx.setTransform(1,
   ctx.scale(f,f);ctx.fillStyle='#fff';ctx.fillText(a,-w/2,180/f);ctx.fillStyle=ctx.shadowColor='#f4082b';ctx.fillText(b,-w/2+wa,180/f);ctx.restore();return}
  let n=0;while(n<scenes.length-1&&t>=startOf(n+1))n++;const s=shown(n);if(!s)return backdrop();
  const local=t-startOf(n),shot=shotOf(n),c=camera(s,Math.min(1,local/dur(n)),shot);// the last scene ends by pulling back a little, anchored at the bottom so nobody floats
- // every scene finishes by pulling back to show both, then holds before the cut
- const e=ease(Math.max(0,Math.min(1,(local/dur(n)-.62)/.24))),mix=(a,b)=>a+(b-a)*e;
- const z=mix(c.z,n===scenes.length-1?1-$('endz').value:.94),py=mix(W/2,W),qx=mix(c.x,W/2),qy=mix(c.y,W);
+ // when pulled back, shrink around the bottom edge so nobody floats
+ const e=Math.max(0,Math.min(1,(1.15-c.z)/.15)),mix=(a,b)=>a+(b-a)*e;
+ const z=c.z,py=mix(W/2,W),qx=mix(c.x,W/2),qy=mix(c.y,W);
  // screen shake; drawn slightly larger so no edge shows
  const [jx,jy,jr]=jolt(shot,Math.min(.999,local/dur(n)),'s').map(v=>v*$('shake').value),k=1+Math.min(1,+$('shake').value)*.05;
  const base=new DOMMatrix().translate(W/2+jx*1.5,W/2+jy*1.5).rotate(jr).scale(k).translate(-W/2,-W/2);ctx.setTransform(base);
