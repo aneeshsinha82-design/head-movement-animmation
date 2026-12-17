@@ -2049,7 +2049,7 @@ function shotOf(i){const c=scenes[i].cam;if(c[0]==='s')return +c[1];return scene
 // exact shot lengths from the reference video
 const dur=i=>[2.617,2.667,2.55,2.6,3.783][shotOf(i)]*$('sdur').value/2.6;
 // an empty scene repeats the pairs you did upload, so the video keeps its full rhythm
-const shown=n=>{const s=scenes[n],f=scenes.filter(x=>x.p.some(Boolean));return !s||s.p.some(Boolean)||!f.length?s:{cam:s.cam,p:f[n%f.length].p}};
+const shown=n=>{const s=scenes[n],f=scenes.filter(x=>x.p.some(Boolean));return !s||s.p.some(Boolean)||!f.length?s:{cam:s.cam,p:f[n%f.length].p,cap:f[n%f.length].cap}};
 const startOf=n=>scenes.slice(0,n).reduce((t,_,i)=>t+dur(i),+$('idur').value);
 // finds the neck in a see-through cutout: the narrow row between a wide head and wider shoulders
 function detect(p){const w=p.img.width,h=p.img.height,d=p.img.getContext('2d').getImageData(0,0,w,h).data,on=(x,y)=>x>=0&&x<w&&d[(y*w+x)*4+3]>40;
@@ -2098,6 +2098,16 @@ function addScene(){
   [wide,soft,size,move].forEach((i,n)=>i.oninput=()=>{if(p){if(!i.busy){save();i.busy=true}p[['wide','soft','size','move'][n]]=+i.value;if(n===0&&p.auto)p.area=autoArea(p);redo()}});
   d.querySelector('button').onclick=async()=>{if(p){save();const c=mk(p.img.width,p.img.height);c.getContext('2d').drawImage(p.img,0,0);p.img=c;await cut(c);p.tex=null;if(!p.line)detect(p);redo()}};
  });
+ // optional text: one above each head, and one for the pair
+ s.cap=[0,1,2].map(()=>({t:'',size:48,color:'#ffffff',x:0,y:0}));s.cap[2].size=64;
+ const tx=document.createElement('details');tx.innerHTML='<summary>Text (optional)</summary>';box.append(tx);
+ ['Above left head','Above right head','For both (top of screen)'].forEach((name,k)=>{const c=s.cap[k],g=document.createElement('div');
+  g.innerHTML=`<label>${name}<input type="text" data-k="t"></label><label>Size<input type="range" data-k="size" min="20" max="160" value="${c.size}"></label><label>Colour<input type="color" data-k="color" value="${c.color}"></label><label>Left/right<input type="range" data-k="x" min="-500" max="500" value="0"></label><label>Up/down<input type="range" data-k="y" min="-500" max="900" value="0"></label>`;
+  g.querySelectorAll('input').forEach(i=>{const key=i.dataset.k;
+   i.oninput=()=>{if(!i.busy){i.busy=true;const old=c[key];steps.push({undo:()=>{c[key]=i.value=old;draw(pos)}})}c[key]=key==='t'||key==='color'?i.value:+i.value;
+    const n=scenes.indexOf(s);stop();draw(pos>=startOf(n)&&pos<startOf(n+1)?pos:startOf(n)+dur(n)*.95)};
+   i.onchange=()=>i.busy=false});
+  tx.append(g)});
  scenes.push(s);$('scenes').append(box)}
 function cover(img,g){const s=Math.max(W/img.width,W/img.height);g.drawImage(img,(W-img.width*s)/2,(W-img.height*s)/2,img.width*s,img.height*s)}
 const tall=()=>view.height>W,fitK=()=>tall()?1.35:1,topY=()=>W-view.height/fitK();
@@ -2126,6 +2136,15 @@ function camera(s,u,shot){const Z=(+$('zoom').value-1)/.45,face=k=>{const q=s.p[
  return {z,x:clamp(mix(W/2,mix(A.x,B.x,side),p)),y:clamp(mix(W/2,mix(A.y,B.y,side),p))}}
 const total=()=>startOf(scenes.length);
 const jolt=(shot,u,key)=>{const a=SHAKE[shot][key];return a[Math.min(a.length-1,Math.floor(u*a.length))]};
+// text stays readable: it follows the head but is never pushed off the screen
+function label(c,x,y,floor=0){if(!c.t)return;ctx.save();ctx.font=`${c.size}px 'Archivo Black',sans-serif`;ctx.textAlign='center';ctx.lineJoin='round';
+ const half=W/fitK()/2-10,w=ctx.measureText(c.t).width,f=Math.min(1,half*2/w),m=w*f/2;
+ x=Math.max(W/2-half+m,Math.min(W/2+half-m,x+c.x));y=Math.max(topY()+c.size+floor,Math.min(W-20,y+c.y));
+ ctx.translate(x,y);ctx.scale(f,f);ctx.lineWidth=c.size*.14;ctx.strokeStyle=c.color.toLowerCase()<'#555555'?'#fff':'#000';ctx.strokeText(c.t,0,0);ctx.fillStyle=c.color;ctx.fillText(c.t,0,0);ctx.restore()}
+function labels(s,base){if(!s.cap)return;const world=ctx.getTransform(),m=base.inverse().multiply(world);ctx.setTransform(base);
+ [0,1].forEach(k=>{const p=s.p[k];if(!p)return;const n=neckInfo(p),q=place(p,k),H=p.area?Math.max(...p.area.map(a=>(a.x-n.mx)*n.nx+(a.y-n.my)*n.ny)):n.half*2.8;
+  const a=m.transformPoint({x:q.x+(n.mx+n.nx*H)*q.s,y:q.y+(n.my+n.ny*H)*q.s});label(s.cap[k],a.x+(k?80:-80),a.y-25,s.cap[2].t?s.cap[2].size+30:0)});
+ label(s.cap[2],W/2,topY()+85);ctx.setTransform(world)}
 function draw(t){const I=+$('idur').value,D=+$('sdur').value;ctx.setTransform(1,0,0,1,0,0);
  if(t<I){ctx.fillStyle='#000';ctx.fillRect(0,0,W,view.height);ctx.translate(0,(view.height-W)/2);const z=.62+.38*(1-(1-t/I)**1.6);
   ctx.save();ctx.globalAlpha=Math.min(1,t/.6);ctx.translate(W/2,W/2);ctx.scale(z,z);ctx.shadowColor='#fff';ctx.shadowBlur=30;
@@ -2145,7 +2164,7 @@ function draw(t){const I=+$('idur').value,D=+$('sdur').value;ctx.setTransform(1,
  ctx.setTransform(base);ctx.translate(W/2,py);ctx.scale(z,z);ctx.translate(-qx,-qy);
  [1,0].forEach(k=>{const p=s.p[k];if(!p)return;const b=jolt(shot,Math.min(.999,local/dur(n)),'b'),m=+$('body').value,cl=(v,l)=>Math.max(-l,Math.min(l,v));
   // shoulder and body sway, pivoting at the bottom of the person
-  const q=place(p,k),x=q.x+p.img.width*q.s/2,y=Math.min(W,q.y+p.img.height*q.s);ctx.save();ctx.translate(x,y+cl(b[k*2],6)*m);ctx.rotate(cl(b[k*2+1],3)*.35*m*Math.PI/180);ctx.translate(-x,-y);person(p,k,$('sync').checked?t-+$('idur').value-.322:local,shot);ctx.restore()});ctx.setTransform(1,0,0,1,0,0);
+  const q=place(p,k),x=q.x+p.img.width*q.s/2,y=Math.min(W,q.y+p.img.height*q.s);ctx.save();ctx.translate(x,y+cl(b[k*2],6)*m);ctx.rotate(cl(b[k*2+1],3)*.35*m*Math.PI/180);ctx.translate(-x,-y);person(p,k,$('sync').checked?t-+$('idur').value-.322:local,shot);ctx.restore()});labels(s,base);ctx.setTransform(1,0,0,1,0,0);
  if($('flash').checked&&n&&n===scenes.length-1&&local<.7){ctx.fillStyle=`rgba(210,10,50,${.75*(1-local/.7)})`;ctx.fillRect(0,0,W,view.height)}}
 let rec=null,audio=null,url=null;
 function stop(){run++;if(rec&&rec.state!=='inactive')rec.stop();rec=null;if(audio){audio.pause();audio=null}}
