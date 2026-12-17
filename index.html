@@ -196,8 +196,9 @@ function draw(t){const I=+$('idur').value,D=+$('sdur').value;ctx.setTransform(1,
   ctx.scale(f,f);ctx.fillStyle='#fff';ctx.fillText(a,-w/2,180/f);ctx.fillStyle=ctx.shadowColor='#f4082b';ctx.fillText(b,-w/2+wa,180/f);ctx.restore();return}
  let n=0;while(n<scenes.length-1&&t>=startOf(n+1))n++;const s=shown(n);if(!s)return backdrop();
  const local=t-startOf(n),shot=shotOf(n),c=camera(s,Math.min(1,local/dur(n)),shot);// the last scene ends by pulling back a little, anchored at the bottom so nobody floats
- const e=n===scenes.length-1?ease(Math.max(0,Math.min(1,(local/dur(n)-.72)/.24))):0,mix=(a,b)=>a+(b-a)*e;
- const z=mix(c.z,1-$('endz').value),py=mix(W/2,W),qx=mix(c.x,W/2),qy=mix(c.y,W);
+ // every scene finishes by pulling back to show both, then holds before the cut
+ const e=ease(Math.max(0,Math.min(1,(local/dur(n)-.62)/.24))),mix=(a,b)=>a+(b-a)*e;
+ const z=mix(c.z,n===scenes.length-1?1-$('endz').value:.94),py=mix(W/2,W),qx=mix(c.x,W/2),qy=mix(c.y,W);
  // screen shake; drawn slightly larger so no edge shows
  const [jx,jy,jr]=jolt(shot,Math.min(.999,local/dur(n)),'s').map(v=>v*$('shake').value),k=1+Math.min(1,+$('shake').value)*.05;
  const base=new DOMMatrix().translate(W/2+jx*1.5,W/2+jy*1.5).rotate(jr).scale(k).translate(-W/2,-W/2);ctx.setTransform(base);
